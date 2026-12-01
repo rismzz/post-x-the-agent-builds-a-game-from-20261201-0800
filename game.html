@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asteroid Dodge — built from one prompt</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0b0b1a; height: 100%; overflow: hidden; }
+  #game { display: block; margin: 0 auto; background: #0b0b1a; touch-action: none; }
+  #hud { position: fixed; top: 12px; left: 0; right: 0; text-align: center;
+         font: bold 22px "JetBrains Mono", monospace; color: #fff; letter-spacing: 2px; }
+  #over { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+          flex-direction: column; font: bold 28px "JetBrains Mono", monospace; color: #ff5da2;
+          background: rgba(11,11,26,.82); text-align: center; line-height: 1.6; }
+  #over small { color: #fff; font-size: 18px; }
+</style>
+</head>
+<body>
+<div id="hud">SCORE 0</div>
+<canvas id="game" width="540" height="960"></canvas>
+<div id="over">GAME OVER<small>tap / press R to fly again</small></div>
+<script>
+"use strict";
+// Asteroid Dodge — a tiny browser game built from one prompt:
+// "a spaceship dodging asteroids. Arrow keys to move. Score for every second survived. Make it fun."
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+const hud = document.getElementById("hud");
+const over = document.getElementById("over");
+
+const ship = { x: W / 2, y: H - 140, r: 22, vx: 0, vy: 0 };
+const keys = {};
+let rocks = [], stars = [], parts = [];
+let score = 0, best = 0, alive = true, t = 0, spawnIn = 0, started = false;
+
+for (let i = 0; i < 90; i++)
+  stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 2 + 0.5, v: Math.random() * 30 + 12 });
+
+function spawnRock() {
+  const r = 14 + Math.random() * 30;
+  rocks.push({ x: Math.random() * (W - 2 * r) + r, y: -r - 10, r,
+               v: 140 + Math.random() * 160 + score * 2.2,
+               rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 2 });
+}
+
+function reset() {
+  rocks = []; parts = []; score = 0; t = 0; alive = true; started = false;
+  ship.x = W / 2; ship.y = H - 140; ship.vx = 0; ship.vy = 0;
+  over.style.display = "none";
+}
+
+function explode(x, y, color) {
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * 240;
+    parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.7, color });
+  }
+}
+
+function step(dt) {
+  t += dt;
+  for (const s of stars) { s.y += s.v * dt; if (s.y > H) { s.y = -2; s.x = Math.random() * W; } }
+  const ax = (keys.ArrowLeft || keys.a ? -1 : 0) + (keys.ArrowRight || keys.d ? 1 : 0);
+  const ay = (keys.ArrowUp || keys.w ? -1 : 0) + (keys.ArrowDown || keys.s ? 1 : 0);
+  ship.vx += ax * 2600 * dt; ship.vy += ay * 2600 * dt;
+  ship.vx *= Math.pow(0.0015, dt); ship.vy *= Math.pow(0.0015, dt);
+  ship.x = Math.max(ship.r, Math.min(W - ship.r, ship.x + ship.vx * dt));
+  ship.y = Math.max(ship.r, Math.min(H - ship.r, ship.y + ship.vy * dt));
+  spawnIn -= dt;
+  if (spawnIn <= 0) { spawnRock(); spawnIn = Math.max(0.22, 0.75 - score * 0.008); }
+  for (const r of rocks) { r.y += r.v * dt; r.rot += r.vr * dt; }
+  rocks = rocks.filter(r => r.y - r.r < H + 40);
+  score = Math.floor(t);
+  for (const r of rocks) {
+    const dx = r.x - ship.x, dy = r.y - ship.y;
+    if (dx * dx + dy * dy < (r.r + ship.r - 6) * (r.r + ship.r - 6)) {
+      alive = false; best = Math.max(best, score);
+      explode(ship.x, ship.y, "#ff5da2"); explode(ship.x, ship.y, "#ffd166");
+      over.style.display = "flex";
+      over.firstChild.textContent = "GAME OVER — SCORE " + score + (score >= best && score > 0 ? " · NEW BEST!" : " · BEST " + best);
+    }
+  }
+  for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+  parts = parts.filter(p => p.life > 0);
+}
+
+function drawRock(r) {
+  ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.rot);
+  ctx.fillStyle = "#8d99ae"; ctx.strokeStyle = "#5c6675"; ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2, rr = r.r * (0.78 + 0.22 * Math.sin(i * 2.7 + r.rot));
+    i ? ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#fff";
+  for (const s of stars) { ctx.globalAlpha = 0.35 + 0.65 * (s.s / 2.5); ctx.fillRect(s.x, s.y, s.s, s.s); }
+  ctx.globalAlpha = 1;
+  for (const r of rocks) drawRock(r);
+  if (alive) {
+    ctx.save(); ctx.translate(ship.x, ship.y);
+    ctx.fillStyle = "#ff5da2";
+    ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(18, 16); ctx.lineTo(0, 8); ctx.lineTo(-18, 16);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#ffd166";
+    ctx.beginPath(); ctx.moveTo(-7, 14); ctx.lineTo(0, 30 + Math.random() * 10); ctx.lineTo(7, 14);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  for (const p of parts) {
+    ctx.globalAlpha = Math.max(0, p.life / 0.7);
+    ctx.fillStyle = p.color; ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+  }
+  ctx.globalAlpha = 1;
+  hud.textContent = "SCORE " + score + (best ? "   ·   BEST " + best : "");
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (alive && started) step(dt);
+  else for (const s of stars) { s.y += s.v * dt; if (s.y > H) { s.y = -2; s.x = Math.random() * W; } }
+  draw();
+  if (!started && alive) {
+    ctx.fillStyle = "rgba(255,255,255,.92)";
+    ctx.font = "bold 26px 'JetBrains Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("PRESS AN ARROW KEY", W / 2, H / 2 - 10);
+    ctx.fillText("OR TAP TO FLY", W / 2, H / 2 + 30);
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function start() { started = true; }
+addEventListener("keydown", e => {
+  keys[e.key] = true;
+  start();
+  if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," "].includes(e.key)) e.preventDefault();
+  if ((e.key === "r" || e.key === "R") && !alive) reset();
+});
+addEventListener("keyup", e => { keys[e.key] = false; });
+cv.addEventListener("pointerdown", start);
+cv.addEventListener("pointermove", e => {
+  const b = cv.getBoundingClientRect();
+  ship.x = (e.clientX - b.left) * (W / b.width);
+  ship.y = (e.clientY - b.top) * (H / b.height);
+});
+over.addEventListener("click", reset);
+</script>
+</body>
+</html>
